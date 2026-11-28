@@ -24,7 +24,7 @@
         "ext-curl": "*",
         "pierreminiggio/config-provider": "^1.0",
         "pierreminiggio/database-fetcher": "^1.0",
-        "pierreminiggio/heropost-and-youtube-api-based-video-poster": "^2.0",
+        "pierreminiggio/heropost-and-youtube-api-based-video-poster": "^3.0",
         "pierreminiggio/multi-sources-tiktok-downloader": "^1.2",
         "pierreminiggio/video-render-for-tiktok-video-checker": "^2.0"
     },
