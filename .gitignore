@@ -1,6 +1,7 @@
 *.idea
 cache/*
 !cache/index.php
+!cache/privacy.html
 config.php
 vendor
 .phpunit.result.cache
