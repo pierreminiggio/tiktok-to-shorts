@@ -19,6 +19,8 @@ use PierreMiniggio\TiktokToShorts\Repository\NonUploadedVideoRepository;
 use PierreMiniggio\TiktokToShorts\Repository\ShortsValueForTikTokVideoRepository;
 use PierreMiniggio\TiktokToShorts\Repository\VideoToPostRepository;
 use PierreMiniggio\TiktokToShorts\Service\VideoDownloader;
+use PierreMiniggio\TiktokToShorts\Service\ScrapingApiException;
+use PierreMiniggio\TiktokToShorts\Service\ScrapingApiPoster;
 use PierreMiniggio\TiktokToShorts\Service\UploadedVideoMetadataUpdater;
 use PierreMiniggio\TiktokToShorts\Service\VideoInfoBuilder;
 use PierreMiniggio\VideoRenderForTiktokVideoChecker\VideoRenderForTiktokVideoChecker;
@@ -58,8 +60,14 @@ class App
         );
         
         $spinnerApiConfig = $config['spinner_api'];
-        $spinnerApiUrl = $spinnerApiConfig !== null ? $spinnerApiConfig['url'] : null;
-        $spinnerApiToken = $spinnerApiConfig !== null ? $spinnerApiConfig['token'] : null;
+        $scrapingApiPoster = new ScrapingApiPoster(
+            $apiUrl,
+            $apiToken,
+            $cacheUrl,
+            $spinnerApiConfig !== null
+                ? new VideoRenderForTiktokVideoChecker($spinnerApiConfig['url'], $spinnerApiConfig['token'])
+                : null
+        );
 
         $databaseFetcher = new DatabaseFetcher((new DatabaseConnectionFactory())->makeFromConfig($config['db']));
         $channelRepository = new LinkedChannelRepository($databaseFetcher);
@@ -164,76 +172,23 @@ class App
                 // if failed, try Scraping
                 if (! $posted) {
                     echo PHP_EOL . 'Trying Scraping...';
-                    $videoUrl = $spinnerApiUrl === null || $spinnerApiToken === null
-                        ? null
-                        : (new VideoRenderForTiktokVideoChecker($spinnerApiUrl, $spinnerApiToken))
-                            ->getRenderedVideoUrl($videoToPostUrl)
-                    ;
-                    
-                    if ($videoUrl === null) {
-                        try {
-                            $this->downloadVideoFileIfNeeded($downloader, $videoToPostUrl, $videoFile);
-                        } catch (Exception) {
-                            break;
-                        }
 
-                        $explodedVideoFilePath = explode(DIRECTORY_SEPARATOR, $videoFile);
-                        $fileName = $explodedVideoFilePath[count($explodedVideoFilePath) - 1];
-                        $videoUrl = $cacheUrl . '/' . $fileName;
-                    }
+                    try {
+                        $youtubeId = $scrapingApiPoster->post(
+                            $linkedChannel['youtube_id'],
+                            $videoToPostId,
+                            $videoToPostUrl,
+                            $videoFile
+                        );
+                    } catch (ScrapingApiException $e) {
+                        echo $e->getMessage();
 
-                    $curl = curl_init($apiUrl . '/' . $linkedChannel['youtube_id']);
-
-                    $authHeader = ['Content-Type: application/json' , 'Authorization: Bearer ' . $apiToken];
-                    curl_setopt_array($curl, [
-                        CURLOPT_RETURNTRANSFER => true,
-                        CURLOPT_HTTPHEADER => $authHeader,
-                        CURLOPT_POST => 1,
-                        CURLOPT_POSTFIELDS => json_encode([
-                            'video_url' => $videoUrl,
-                            'title' => 'Shorts video ' . $videoToPostId,
-                            'description' => 'Super Shorts Description'
-                        ])
-                    ]);
-
-                    $response = curl_exec($curl);
-                    $httpCode = curl_getinfo($curl, CURLINFO_HTTP_CODE);
-                    curl_close($curl);
-
-                    if ($httpCode !== 200) {
-                        $errorMessage = $response;
-                        
-                        if ($httpCode === 503) {
-                            $errorMessage = 'Feature not available at the moment, please try again later';
-                        }
-                        
-                        echo 'Posting failed : ' . $errorMessage;
-                        
-                        if (str_contains($response, 'TimeoutError')) {
+                        if ($e->timedOut) {
                             $alreadyPostedChannelIds[] = $shortsChannelId;
                         }
-                            
+
                         continue;
                     }
-
-                    if (! $response) {
-                        echo 'API returned an empty response';
-                        continue;
-                    }
-
-                    $jsonResponse = json_decode($response, true);
-
-                    if (! $jsonResponse) {
-                        echo 'API returned a bad json response : ' . $response;
-                        continue;
-                    }
-
-                    if (empty($jsonResponse['id'])) {
-                        echo 'API returned a bad json response, "id" missing : ' . $jsonResponse;
-                        continue;
-                    }
-
-                    $youtubeId = $jsonResponse['id'];
                 }
 
                 // The poster already sets the title, description, tags and thumbnail of the videos it uploads.
