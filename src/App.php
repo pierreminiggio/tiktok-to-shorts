@@ -6,7 +6,6 @@ use Exception;
 use PierreMiniggio\ConfigProvider\ConfigProvider;
 use PierreMiniggio\DatabaseFetcher\DatabaseFetcher;
 use PierreMiniggio\GoogleTokenRefresher\AccessTokenProvider;
-use PierreMiniggio\GoogleTokenRefresher\AuthException;
 use PierreMiniggio\GoogleTokenRefresher\GoogleClient;
 use PierreMiniggio\HeropostAndYoutubeAPIBasedVideoPoster\Video;
 use PierreMiniggio\HeropostAndYoutubeAPIBasedVideoPoster\VideoPosterFactory;
@@ -20,9 +19,9 @@ use PierreMiniggio\TiktokToShorts\Repository\NonUploadedVideoRepository;
 use PierreMiniggio\TiktokToShorts\Repository\ShortsValueForTikTokVideoRepository;
 use PierreMiniggio\TiktokToShorts\Repository\VideoToPostRepository;
 use PierreMiniggio\TiktokToShorts\Service\VideoDownloader;
+use PierreMiniggio\TiktokToShorts\Service\UploadedVideoMetadataUpdater;
 use PierreMiniggio\TiktokToShorts\Service\VideoInfoBuilder;
 use PierreMiniggio\VideoRenderForTiktokVideoChecker\VideoRenderForTiktokVideoChecker;
-use PierreMiniggio\YoutubeVideoUpdater\Exception\BadVideoIdException;
 use PierreMiniggio\YoutubeVideoUpdater\VideoUpdater;
 
 class App
@@ -237,33 +236,25 @@ class App
                     $youtubeId = $jsonResponse['id'];
                 }
 
-                $tokenProvider = new AccessTokenProvider();
-                try {
-                    $accessToken = $tokenProvider->get(
-                        $linkedChannel['google_client_id'],
-                        $linkedChannel['google_client_secret'],
-                        $linkedChannel['google_refresh_token']
-                    );
-                } catch (AuthException $e) {
-                    echo $e->getMessage();
-                    // what ever
-                }
-
-                if (isset($accessToken)) {
-                    $videoUpdater = new VideoUpdater();
-                    try {
-                        $videoUpdater->update(
-                            $accessToken,
+                // The poster already sets the title, description, tags and thumbnail of the videos it uploads.
+                // Only the video posted by the scraping API above still has to be completed.
+                if (! $posted) {
+                    $updateError = (new UploadedVideoMetadataUpdater(new AccessTokenProvider(), new VideoUpdater()))
+                        ->update(
+                            new GoogleClient(
+                                $linkedChannel['google_client_id'],
+                                $linkedChannel['google_client_secret'],
+                                $linkedChannel['google_refresh_token']
+                            ),
                             $youtubeId,
                             $title,
                             $description,
-                            $tags,
-                            YoutubeCategoriesEnum::EDUCATION,
-                            false
-                        );
-                    } catch (BadVideoIdException $e) {
-                        echo $e->getMessage();
-                        // what ever
+                            $tags
+                        )
+                    ;
+
+                    if ($updateError !== null) {
+                        echo PHP_EOL . 'Video posted, but updating its title and description failed : ' . $updateError;
                     }
                 }
 
