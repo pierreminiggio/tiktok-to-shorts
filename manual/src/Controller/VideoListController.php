@@ -78,8 +78,10 @@ class VideoListController
 
                 $videoLink = $this->cacheUrl . '/' . $videoToPostId . '.mp4';
                 $videoFile = $this->cacheFolder . $videoToPostId . '.mp4';
+                $publishLabel = 'Download and upload';
 
                 if (file_exists($videoFile)) {
+                    $publishLabel = 'Upload';
                     $videoFileHtml .= <<<HTML
                         <a href="$videoLink" target="_blank" rel="noreferrer">$videoLink</a>
                     HTML;
@@ -146,6 +148,9 @@ class VideoListController
                             </form>
                         </td>
                         <td>
+                            <form action="?page=publish&videoId=$videoToPostId&shortsChannelId=$shortsChannelId" method="POST" style="margin-bottom: 40px;" onsubmit="var button = this.querySelector('input[type=submit]'); button.value = 'Uploading...'; setTimeout(function () { button.disabled = true; }, 0);">
+                                <input type="submit" name="publish" value="$publishLabel">
+                            </form>
                             <form action="" method="GET">
                                 <input type="hidden" name="page" value="upload">
                                 <input type="hidden" name="videoId" value="$videoToPostId">

@@ -17,6 +17,11 @@ php main.php
 `php main.php` posts the next video of each linked channel. The web interface used to review and manually handle
 videos is in the `manual/` folder (`manual/index.php`).
 
+In that list, the **Download and upload** button (**Upload** once the video is in the cache) posts the video the same
+way the CLI does: download if needed, upload with the YouTube API (or Heropost, then the scraping API as a fallback),
+record it, and delete the file. It posts with the title, description and tags shown in the list, so update them first.
+A request can take several minutes: the web server and PHP timeouts must allow it.
+
 Retired TikTok accounts (see below) are ignored by both.
 
 ## Tests

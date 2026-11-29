@@ -2,11 +2,13 @@
 
 namespace PierreMiniggioManual\TiktokToShorts;
 
+use ArrayObject;
 use PierreMiniggio\ConfigProvider\ConfigProvider;
 use PierreMiniggio\DatabaseFetcher\DatabaseFetcher;
 use PierreMiniggio\MultiSourcesTiktokDownloader\MultiSourcesTiktokDownloader;
 use PierreMiniggio\MultiSourcesTiktokDownloader\Repository;
 use PierreMiniggio\TiktokToShorts\Connection\DatabaseConnectionFactory;
+use PierreMiniggio\TiktokToShorts\Logger;
 use PierreMiniggio\TiktokToShorts\Repository\LinkedChannelRepository;
 use PierreMiniggio\TiktokToShorts\Repository\NonUploadedVideoRepository;
 use PierreMiniggio\TiktokToShorts\Repository\ShortsValueForTikTokVideoRepository;
@@ -15,13 +17,16 @@ use PierreMiniggio\TiktokToShorts\Repository\VideoRepository;
 use PierreMiniggio\TiktokToShorts\Repository\VideoToPostRepository;
 use PierreMiniggio\TiktokToShorts\Service\VideoDownloader;
 use PierreMiniggio\TiktokToShorts\Service\VideoInfoBuilder;
+use PierreMiniggio\TiktokToShorts\Service\VideoPublisherFactory;
 use PierreMiniggioManual\TiktokToShorts\Controller\DownloadVideoFileController;
 use PierreMiniggioManual\TiktokToShorts\Controller\LoginFormController;
 use PierreMiniggioManual\TiktokToShorts\Controller\LoginFormSubmitController;
+use PierreMiniggioManual\TiktokToShorts\Controller\PublishVideoController;
 use PierreMiniggioManual\TiktokToShorts\Controller\UnpostableFormSubmitController;
 use PierreMiniggioManual\TiktokToShorts\Controller\UpdateValueFormSubmitController;
 use PierreMiniggioManual\TiktokToShorts\Controller\UploadFormSubmitController;
 use PierreMiniggioManual\TiktokToShorts\Controller\VideoListController;
+use PierreMiniggioManual\TiktokToShorts\Service\DownloadAndPublish;
 
 class App
 {
@@ -125,6 +130,38 @@ class App
                 $cacheFolder,
                 new VideoRepository($fetcher),
                 new VideoDownloader($downloader)
+            ))();
+            exit;
+        } elseif ($page === 'publish') {
+            if (! $isLoggedIn) {
+                self::redirect('?page=login');
+            }
+
+            $snapTikApiActionConfig = $config['snap_tik_api_action'] ?? null;
+
+            $downloader = MultiSourcesTiktokDownloader::buildSelf(
+                $snapTikApiActionConfig ? new Repository(...$snapTikApiActionConfig) : null
+            );
+
+            /** @var ArrayObject<int, string> $logMessages */
+            $logMessages = new ArrayObject();
+            $logger = new Logger(function (string $level, $message) use ($logMessages): void {
+                $logMessages[] = '[' . $level . '] ' . $message;
+            });
+
+            $shortsValueRepository = new ShortsValueForTikTokVideoRepository($fetcher);
+
+            (new PublishVideoController(
+                new DownloadAndPublish(
+                    $cacheFolder,
+                    new LinkedChannelRepository($fetcher),
+                    new NonUploadedVideoRepository($fetcher),
+                    new VideoRepository($fetcher),
+                    new VideoInfoBuilder($shortsValueRepository),
+                    new VideoDownloader($downloader),
+                    (new VideoPublisherFactory())->make($config, new VideoToPostRepository($fetcher), $logger)
+                ),
+                $logMessages
             ))();
             exit;
         } elseif ($page === 'upload') {
