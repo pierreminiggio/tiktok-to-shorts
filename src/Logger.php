@@ -2,12 +2,20 @@
 
 namespace PierreMiniggio\TiktokToShorts;
 
+use Closure;
 use Exception;
 use Psr\Log\LoggerInterface;
 use Stringable;
 
 class Logger implements LoggerInterface
 {
+    /**
+     * @param Closure|null $output fn (string $level, string|Stringable $message, array $context): void
+     *                             var_dump when null
+     */
+    public function __construct(private ?Closure $output = null)
+    {
+    }
 
     public function emergency(string | Stringable $message, array $context = []): void
     {
@@ -51,6 +59,12 @@ class Logger implements LoggerInterface
 
     public function log($level, string | Stringable $message, array $context = []): void
     {
+        if ($this->output !== null) {
+            ($this->output)($level, $message, $context);
+
+            return;
+        }
+
         var_dump($level, $message, $context);
     }
 }

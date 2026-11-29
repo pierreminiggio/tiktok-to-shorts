@@ -5,12 +5,6 @@ namespace PierreMiniggio\TiktokToShorts;
 use Exception;
 use PierreMiniggio\ConfigProvider\ConfigProvider;
 use PierreMiniggio\DatabaseFetcher\DatabaseFetcher;
-use PierreMiniggio\GoogleTokenRefresher\AccessTokenProvider;
-use PierreMiniggio\GoogleTokenRefresher\GoogleClient;
-use PierreMiniggio\HeropostAndYoutubeAPIBasedVideoPoster\Video;
-use PierreMiniggio\HeropostAndYoutubeAPIBasedVideoPoster\VideoPosterFactory;
-use PierreMiniggio\HeropostYoutubePosting\YoutubeCategoriesEnum;
-use PierreMiniggio\HeropostYoutubePosting\YoutubeVideo;
 use PierreMiniggio\MultiSourcesTiktokDownloader\MultiSourcesTiktokDownloader;
 use PierreMiniggio\MultiSourcesTiktokDownloader\Repository;
 use PierreMiniggio\TiktokToShorts\Connection\DatabaseConnectionFactory;
@@ -19,12 +13,8 @@ use PierreMiniggio\TiktokToShorts\Repository\NonUploadedVideoRepository;
 use PierreMiniggio\TiktokToShorts\Repository\ShortsValueForTikTokVideoRepository;
 use PierreMiniggio\TiktokToShorts\Repository\VideoToPostRepository;
 use PierreMiniggio\TiktokToShorts\Service\VideoDownloader;
-use PierreMiniggio\TiktokToShorts\Service\ScrapingApiException;
-use PierreMiniggio\TiktokToShorts\Service\ScrapingApiPoster;
-use PierreMiniggio\TiktokToShorts\Service\UploadedVideoMetadataUpdater;
 use PierreMiniggio\TiktokToShorts\Service\VideoInfoBuilder;
-use PierreMiniggio\VideoRenderForTiktokVideoChecker\VideoRenderForTiktokVideoChecker;
-use PierreMiniggio\YoutubeVideoUpdater\VideoUpdater;
+use PierreMiniggio\TiktokToShorts\Service\VideoPublisherFactory;
 
 class App
 {
@@ -49,30 +39,18 @@ class App
             mkdir($cacheDir);
         }
 
-        $apiConfig = $config['api'];
-        $apiUrl = $apiConfig['url'];
-        $apiToken = $apiConfig['token'];
-        $cacheUrl = $config['cache_url'];
         $snapTikApiActionConfig = $config['snap_tik_api_action'] ?? null;
 
         $downloader = MultiSourcesTiktokDownloader::buildSelf(
             $snapTikApiActionConfig ? new Repository(...$snapTikApiActionConfig) : null
-        );
-        
-        $spinnerApiConfig = $config['spinner_api'];
-        $scrapingApiPoster = new ScrapingApiPoster(
-            $apiUrl,
-            $apiToken,
-            $cacheUrl,
-            $spinnerApiConfig !== null
-                ? new VideoRenderForTiktokVideoChecker($spinnerApiConfig['url'], $spinnerApiConfig['token'])
-                : null
         );
 
         $databaseFetcher = new DatabaseFetcher((new DatabaseConnectionFactory())->makeFromConfig($config['db']));
         $channelRepository = new LinkedChannelRepository($databaseFetcher);
         $nonUploadedVideoRepository = new NonUploadedVideoRepository($databaseFetcher);
         $videoToPostRepository = new VideoToPostRepository($databaseFetcher);
+
+        $publisher = (new VideoPublisherFactory())->make($config, $videoToPostRepository, new Logger());
 
         $linkedChannels = $channelRepository->findActive();
 
@@ -110,20 +88,11 @@ class App
                     $videoToPost['legend'] ?? null,
                     $linkedChannel['description']
                 );
-                $legend = $videoInfos->legend;
-                $title = $videoInfos->title;
-                $description = $videoInfos->description;
-                $tags = $videoInfos->tags;
 
-                echo PHP_EOL . 'Posting TikTok ' . $videoToPostId . ' : ' . $legend . ' ...';
+                echo PHP_EOL . 'Posting TikTok ' . $videoToPostId . ' : ' . $videoInfos->legend . ' ...';
 
                 $videoFile = $cacheDir . DIRECTORY_SEPARATOR . $videoToPostId . '.mp4';
                 $videoToPostUrl = $videoToPost['url'];
-
-                $posted = false;
-
-                // Try heropost first
-                $poster = (new VideoPosterFactory())->make(new Logger());
 
                 try {
                     $this->downloadVideoFileIfNeeded($downloader, $videoToPostUrl, $videoFile);
@@ -132,98 +101,26 @@ class App
                     break;
                 }
 
-                if (filesize($videoFile) === 0) {
-                    echo PHP_EOL . PHP_EOL . 'Error : Video file is empty !';
+                $result = $publisher->publish(
+                    $linkedChannel,
+                    $videoToPostId,
+                    $videoToPostUrl,
+                    $videoInfos,
+                    $videoFile,
+                    fn (string $message) => print(PHP_EOL . $message)
+                );
+
+                if (! $result->success) {
+                    echo PHP_EOL . PHP_EOL . 'Error : ' . $result->error;
+
+                    if ($result->channelTimedOut) {
+                        $alreadyPostedChannelIds[] = $shortsChannelId;
+                    }
+
                     continue;
                 }
-                
-                try {
-                    $youtubeId = $poster->post(
-                        $linkedChannel['heropost_login'],
-                        $linkedChannel['heropost_password'],
-                        $linkedChannel['youtube_id'],
-                        new Video(
-                            new YoutubeVideo(
-                                $title,
-                                $description,
-                                YoutubeCategoriesEnum::EDUCATION
-                            ),
-                            $tags,
-                            false,
-                            $videoFile
-                        ),
-                        new GoogleClient(
-                            $linkedChannel['google_client_id'],
-                            $linkedChannel['google_client_secret'],
-                            $linkedChannel['google_refresh_token']
-                        )
-                    );
-                    $posted = true;
-                } catch (Exception $e) {
-                    echo
-                        PHP_EOL
-                        . 'Error while uploading '
-                        . $legend
-                        . ' through Heropost : '
-                        . $e->getMessage()
-                    ;
-                }
-                
-                // if failed, try Scraping
-                if (! $posted) {
-                    echo PHP_EOL . 'Trying Scraping...';
 
-                    try {
-                        $youtubeId = $scrapingApiPoster->post(
-                            $linkedChannel['youtube_id'],
-                            $videoToPostId,
-                            $videoToPostUrl,
-                            $videoFile
-                        );
-                    } catch (ScrapingApiException $e) {
-                        echo $e->getMessage();
-
-                        if ($e->timedOut) {
-                            $alreadyPostedChannelIds[] = $shortsChannelId;
-                        }
-
-                        continue;
-                    }
-                }
-
-                // The poster already sets the title, description, tags and thumbnail of the videos it uploads.
-                // Only the video posted by the scraping API above still has to be completed.
-                if (! $posted) {
-                    $updateError = (new UploadedVideoMetadataUpdater(new AccessTokenProvider(), new VideoUpdater()))
-                        ->update(
-                            new GoogleClient(
-                                $linkedChannel['google_client_id'],
-                                $linkedChannel['google_client_secret'],
-                                $linkedChannel['google_refresh_token']
-                            ),
-                            $youtubeId,
-                            $title,
-                            $description,
-                            $tags
-                        )
-                    ;
-
-                    if ($updateError !== null) {
-                        echo PHP_EOL . 'Video posted, but updating its title and description failed : ' . $updateError;
-                    }
-                }
-
-                $videoToPostRepository->insertVideoIfNeeded(
-                    $youtubeId,
-                    $shortsChannelId,
-                    $videoToPostId
-                );
-                
-                if (file_exists($videoFile)) {
-                    unlink($videoFile);
-                }
-
-                echo PHP_EOL . $legend . ' posted !';
+                echo PHP_EOL . $videoInfos->legend . ' posted !';
                 $alreadyPostedChannelIds[] = $shortsChannelId;
                 break;
             }
